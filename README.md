@@ -1,3 +1,5 @@
+<img width="1048" height="128" alt="loho" src="https://github.com/user-attachments/assets/f4e64d14-27b4-4922-97ef-acf454a63e4c" />
+
 # WL8 (WeLove8bit)
 
 An 8-bit console emulator written in Lua (LuaJIT) with **LÖVE 11.5**.
