@@ -7,9 +7,10 @@ APU.__index = APU
 
 local SAMPLE_RATE     = 44100
 local BUFFER_SAMPLES  = 512 -- ~11.6 мс на буфер
-local BUFFER_COUNT    = 5   -- рабочая очередь 2..3 буфера (~23-35 мс)
-local TARGET_MIN_BUF  = 2
-local TARGET_MAX_BUF  = 3
+local BUFFER_COUNT    = 8   -- запас ~93 мс от дропов при скачках dt
+local TARGET_MIN_BUF  = 3   -- ~35 мс целевой минимум очереди
+local TARGET_MID_BUF  = 4   -- ~46 мс целевая середина
+local TARGET_MAX_BUF  = 5   -- ~58 мс целевой максимум
 local CPU_FREQ_NTSC   = 1789773
 local CPU_FREQ_PAL    = 1662607
 
@@ -175,6 +176,7 @@ function APU.new(bus)
         base_cycles_per_sample = base_cps,
         cycles_per_sample      = base_cps,
         cycle_accum            = 0,
+        started                = false,
 
         prev_in = 0,
         prev_hp = 0,
@@ -213,6 +215,7 @@ function APU:reset()
     self.cycles_per_sample = self.base_cycles_per_sample
     self.sample_pos  = 0
     self.cycle_accum = 0
+    self.started     = false
 
     self.prev_in = 0
     self.prev_hp = 0
@@ -221,12 +224,16 @@ end
 
 function APU:stop()
     self.source:stop()
+    self.started = false
+    self.sample_pos = 0
 end
 
 function APU:setMuted(muted)
     self.muted = muted
     if muted then
         self.source:stop()
+        self.started = false
+        self.sample_pos = 0
     end
 end
 
@@ -697,17 +704,27 @@ function APU:step(cycles)
             end
 
             local queued = BUFFER_COUNT - free
-            if not self.source:isPlaying() and queued >= 2 then
-                self.source:play()
+            if not self.source:isPlaying() then
+                if not self.started then
+                    if queued >= TARGET_MIN_BUF then
+                        self.source:play()
+                        self.started = true
+                    end
+                elseif queued >= 1 then
+                    -- Мгновенный рестарт при случайном underrun без ожидания второго буфера
+                    self.source:play()
+                end
             end
 
+            -- Плавная пропорциональная подстройка частоты под реальный темп воспроизведения
             local base = self.base_cycles_per_sample
-            if queued < TARGET_MIN_BUF then
-                cps = base * 0.997
-            elseif queued > TARGET_MAX_BUF then
-                cps = base * 1.003
+            local err = queued - TARGET_MID_BUF
+            if queued < TARGET_MIN_BUF or queued > TARGET_MAX_BUF then
+                local adj = err * 0.004
+                if adj < -0.015 then adj = -0.015 elseif adj > 0.015 then adj = 0.015 end
+                cps = base * (1 + adj)
             else
-                cps = base
+                cps = base * (1 + err * 0.0015)
             end
             self.cycles_per_sample = cps
         end
